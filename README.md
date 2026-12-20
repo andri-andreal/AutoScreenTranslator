@@ -1,125 +1,146 @@
 # AutoScreenTranslator
 
-Aplikasi Android yang menerjemahkan **semua teks yang terlihat di layar secara otomatis** dan menimpa teks aslinya dengan overlay terjemahan. Dibangun dengan **Kotlin Multiplatform (KMP)** — Android dulu — dan **ML Kit on-device** (OCR + terjemahan offline, tanpa API key).
+An Android app that automatically translates **all visible text on the screen in real time** and overlays the translation on top of the original text. Built with **Kotlin Multiplatform (KMP)** — Android first — and **on-device ML Kit** (OCR + offline translation, no API key required).
 
-> Status: **MVP 0.1.0** — project bisa di-build, 23 unit test logika inti lulus, dan sudah diuji di emulator Android 17 (API 37, x86_64): capture seluruh layar, OCR, terjemahan en→id, dan overlay berjalan stabil.
+> **Status: MVP 0.1.0** — the project builds successfully, all 23 core-logic unit tests pass, and it has been verified on an Android 17 emulator (API 37, x86_64): full-screen capture, OCR, en→id translation, stable overlay rendering, and the floating quick-settings bubble.
 
-## Fitur MVP
+## Screenshots
 
-- Tangkap layar penuh via `MediaProjection` + `VirtualDisplay` + `ImageReader`. Di Android 14+ aplikasi meminta mode **seluruh layar** (`MediaProjectionConfig.createConfigForDefaultDisplay()`); di Android 16/17 intent default justru menampilkan pemilih "Choose app to share" (share satu aplikasi), jadi mode ini wajib diminta eksplisit.
-- OCR on-device dengan ML Kit Text Recognition v2 (model Latin bundled, mendukung teks Indonesia/Inggris).
-- Terjemahan on-device dengan ML Kit Translation (50+ bahasa) + deteksi bahasa otomatis via ML Kit Language ID.
-- Overlay `TYPE_APPLICATION_OVERLAY` yang menggambar kotak terjemahan di posisi bounding box teks asli, ukuran teks menyesuaikan kotak.
-- Loop otomatis yang di-throttle (default 700 ms), cache terjemahan LRU, dan signature frame agar frame statis tidak diproses ulang.
-- Anti feedback loop & anti kedip: overlay ikut terekam MediaProjection, jadi sebelum OCR area kotak overlay di-mask (diisi hitam) pada bitmap. Overlay hanya dihitung ulang saat konten di luar kotak overlay berubah (atau safety refresh tiap 3,5 detik): window overlay dilepas sesaat untuk mengambil 1 clean frame lalu langsung dipasang lagi, dan bila konten tidak berubah overlay tidak digambar ulang. Hasilnya overlay stabil, tidak bolak-balik muncul/hilang.
-- Foreground service bertipe `mediaProjection` dengan notifikasi status + tombol "Hentikan".
-- **Bubble pengaturan cepat**: saat layanan aktif muncul bubble mengambang `文A` yang bisa digeser lalu otomatis menempel (snap) ke tepi kiri/kanan; posisinya disimpan di SharedPreferences (`auto_screen_translator_bubble`) sehingga muncul di tempat yang sama pada sesi berikutnya. Tap bubble membuka panel ringkas: status + bahasa terdeteksi, pilih bahasa target (daftar 57 bahasa), atur ukuran teks overlay (60%–160%, langkah 10%), dan atur jeda pindai (300–2000 ms, langkah 100 ms) lewat tombol −/+, plus tombol "Buka Aplikasi" dan "Hentikan". Perubahan langsung disimpan ke `SharedPreferences`, diterapkan ke service, dan layar pengaturan aplikasi ikut ter-update secara live lewat `TranslatorRuntime.settingsRevision` (StateFlow). Panel tertutup otomatis saat tap di luar panel (lewat scrim transparan), saat bubble di-tap, atau setelah 15 detik tanpa sentuhan. Area bubble/panel di-mask dari OCR agar tidak ikut diterjemahkan.
-- UI Compose: status layanan, pilih bahasa sumber (auto/manual) & target (default Indonesia), slider jeda pemindaian & ukuran teks overlay, checklist izin.
+<table>
+  <tr>
+    <td align="center"><img src="docs/screenshots/main-screen.png" width="250" alt="Main screen with floating bubble"><br><sub>Main screen + floating bubble</sub></td>
+    <td align="center"><img src="docs/screenshots/quick-panel.png" width="250" alt="Quick settings panel"><br><sub>Quick settings panel</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/screenshots/live-translation.png" width="250" alt="Live translation overlay (target: English)"><br><sub>Live overlay translation (target: English)</sub></td>
+    <td align="center"><img src="docs/screenshots/bubble-dragged.png" width="250" alt="Bubble snapped to the left edge"><br><sub>Bubble dragged and snapped to the left edge</sub></td>
+  </tr>
+</table>
 
-## Struktur project
+Captured on an Android 17 emulator (1080×2400, 420 dpi). The app UI itself is in Indonesian; the target language defaults to Indonesian.
+
+## Features
+
+- Full-screen capture via `MediaProjection` + `VirtualDisplay` + `ImageReader`. On Android 14+ the app explicitly requests **entire screen** mode (`MediaProjectionConfig.createConfigForDefaultDisplay()`); on Android 16/17 the default intent shows a "Choose app to share" picker (single-app capture), so full-display mode must be requested explicitly.
+- On-device OCR with ML Kit Text Recognition v2 (bundled Latin model; covers Indonesian/English and other Latin-script text).
+- On-device translation with ML Kit Translation (50+ languages) + automatic language detection via ML Kit Language ID.
+- `TYPE_APPLICATION_OVERLAY` overlay that draws translation boxes at the original text bounding boxes; text size auto-fits the box.
+- Throttled automatic loop (default 700 ms), LRU translation cache, and frame signatures so static frames are not re-processed.
+- Anti feedback-loop & anti-flicker: the overlay itself is captured by MediaProjection, so before OCR the overlay box areas are masked (filled black) on the bitmap. The overlay is only recomputed when content outside the overlay boxes changes (or on a 3.5 s safety refresh): the overlay window is detached for one frame to grab a clean frame and re-attached immediately, and if the content is unchanged the overlay is not redrawn. The result is a stable overlay that does not blink on and off.
+- Foreground service of type `mediaProjection` with a status notification + "Hentikan" (Stop) action.
+- **Floating quick-settings bubble**: while the service is running, a draggable `文A` bubble floats on screen and snaps to the left/right edge; its position is stored in SharedPreferences (`auto_screen_translator_bubble`) so it reappears in the same place on the next session. Tapping the bubble opens a compact panel with:
+  - service status + detected language,
+  - target language picker (list of 57 languages),
+  - overlay text size (60%–160%, 10% steps) and scan interval (300–2000 ms, 100 ms steps) via −/+ buttons,
+  - "Buka Aplikasi" (Open app) and "Hentikan" (Stop) buttons.
+  Changes are saved immediately to SharedPreferences, applied to the running service, and the app's settings screen updates live via the `TranslatorRuntime.settingsRevision` StateFlow. The panel closes automatically on a tap outside the panel (through a transparent scrim), on a tap of the bubble, or after 15 seconds without touch. Bubble and panel areas are masked out from OCR so they are never translated.
+- Jetpack Compose UI: service status, source language (auto/manual) & target language (default Indonesian) pickers, sliders for scan interval and overlay text size, permission checklist.
+
+## Project structure
 
 ```
 AutoScreenTranslator/
-├─ shared/                       # Modul KMP (plugin com.android.kotlin.multiplatform.library + jvm)
+├─ docs/screenshots/             # README screenshots (emulator captures)
+├─ shared/                       # KMP module (plugin com.android.kotlin.multiplatform.library + jvm)
 │  └─ src/
 │     ├─ commonMain/kotlin/com/anscreentranslator/core/
 │     │  ├─ model/Models.kt              # RectPx, ScreenText, OverlayItem, FrameResult, SkipReason
-│     │  ├─ lang/Languages.kt            # daftar bahasa ML Kit, normalisasi kode bahasa, nama tampilan
-│     │  ├─ settings/AppSettings.kt      # model pengaturan + validasi (sanitized())
-│     │  ├─ status/TranslatorStatus.kt   # status runtime (phase, pesan, bahasa terdeteksi, jumlah blok)
-│     │  ├─ translation/Contracts.kt     # interface TextTranslator & LanguageDetector
-│     │  ├─ translation/TranslationCache.kt     # LRU cache (text, source, target)
-│     │  ├─ translation/TranslationCoordinator.kt # orkestrasi 1 frame: normalisasi → deteksi → terjemah → overlay items
-│     │  └─ overlay/OverlayFilter.kt     # excludeCoveredByOverlay(): abaikan OCR di area overlay sendiri
-│     └─ commonTest/...                  # 23 unit test (jvmTest)
-├─ androidApp/                   # Aplikasi Android (AGP 9, built-in Kotlin, Jetpack Compose)
+│     │  ├─ lang/Languages.kt            # ML Kit language list, language-code normalization, display names
+│     │  ├─ settings/AppSettings.kt      # settings model + validation (sanitized())
+│     │  ├─ status/TranslatorStatus.kt   # runtime status (phase, message, detected language, block count)
+│     │  ├─ translation/Contracts.kt     # TextTranslator & LanguageDetector interfaces
+│     │  ├─ translation/TranslationCache.kt      # LRU cache (text, source, target)
+│     │  ├─ translation/TranslationCoordinator.kt # one-frame orchestration: normalize → detect → translate → overlay items
+│     │  └─ overlay/OverlayFilter.kt     # excludeCoveredByOverlay(): ignore OCR inside our own overlay areas
+│     └─ commonTest/...                  # 23 unit tests (run with jvmTest)
+├─ androidApp/                   # Android app (AGP 9, built-in Kotlin, Jetpack Compose)
 │  └─ src/main/
 │     ├─ AndroidManifest.xml
 │     ├─ kotlin/com/anscreentranslator/
-│     │  ├─ MainActivity.kt              # alur izin overlay/notifikasi → dialog MediaProjection → start service
-│     │  ├─ TranslatorRuntime.kt         # StateFlow status bersama service & UI
-│     │  ├─ data/SettingsStore.kt        # SharedPreferences
-│     │  ├─ mlkit/TaskAwait.kt           # await() untuk Task Google Play Services
-│     │  ├─ mlkit/MlKitOcrEngine.kt      # OCR ML Kit
-│     │  ├─ mlkit/MlKitTranslationEngine.kt # terjemahan + deteksi bahasa + unduh model
-│     │  ├─ overlay/OverlayController.kt # window overlay (not touchable/not focusable)
-│     │  ├─ overlay/TranslationOverlayView.kt # gambar kotak + teks (StaticLayout auto-fit), lapor rect yang digambar
-│     │  ├─ quick/QuickPanelController.kt # bubble mengambang + panel pengaturan cepat (plain Views)
-│     │  ├─ service/ScreenTranslatorService.kt # foreground service: capture loop, OCR, terjemah, overlay
+│     │  ├─ MainActivity.kt              # overlay/notification permission flow → MediaProjection dialog → start service
+│     │  ├─ TranslatorRuntime.kt         # shared StateFlow status + settingsRevision (service ↔ UI)
+│     │  ├─ data/SettingsStore.kt        # SharedPreferences persistence
+│     │  ├─ mlkit/TaskAwait.kt           # await() helper for Google Play Services Tasks
+│     │  ├─ mlkit/MlKitOcrEngine.kt      # ML Kit OCR
+│     │  ├─ mlkit/MlKitTranslationEngine.kt # translation + language detection + model download
+│     │  ├─ overlay/OverlayController.kt # overlay window (not touchable / not focusable)
+│     │  ├─ overlay/TranslationOverlayView.kt # draws boxes + text (StaticLayout auto-fit), reports drawn rects
+│     │  ├─ quick/QuickPanelController.kt # floating bubble + quick-settings panel (plain Views)
+│     │  ├─ service/ScreenTranslatorService.kt # foreground service: capture loop, OCR, translation, overlay
 │     │  └─ ui/TranslatorScreen.kt, TranslatorTheme.kt
 │     └─ res/...
 ├─ gradle/libs.versions.toml
-├─ settings.gradle.kts, build.gradle.kts, gradle.properties, local.properties
+├─ settings.gradle.kts, build.gradle.kts, gradle.properties
 └─ gradlew, gradlew.bat
 ```
 
-## Alur data
+## Data flow
 
 ```
 MediaProjection → VirtualDisplay → ImageReader (RGBA_8888, full display)
-   → frame baru tiba:
-       overlay tampil  → mask kotak overlay di bitmap → ML Kit OCR konten terlihat
-                         → signature berubah?  tidak → diam (tidak ada redraw)
-                                              ya    → refreshWithCleanFrame()
-       overlay kosong → frame bersih langsung diproses
+   → new frame arrives:
+       overlay visible → mask overlay boxes in the bitmap → ML Kit OCR of visible content
+                       → signature changed?  no  → stay idle (no redraw)
+                                             yes → refreshWithCleanFrame()
+       overlay empty   → frame is already clean → process directly
    → refreshWithCleanFrame():
-         lepas window overlay 1 frame → ambil clean frame (timestamp > waktu lepas)
-         → pasang lagi overlay (item lama) → OCR clean frame
-         → signature sama dengan yang sedang tampil? → selesai (tanpa redraw)
-         → TranslationCoordinator: deteksi bahasa → skip jika sama dengan target
-              → cache → ML Kit translate (unduh model saat pertama)
+         detach overlay window for one frame → grab a clean frame (timestamp > detach time)
+         → re-attach overlay (previous items) → OCR the clean frame
+         → signature equals the one currently shown? → done (no redraw)
+         → TranslationCoordinator: detect language → skip if same as target
+              → cache → ML Kit translate (downloads model on first use)
          → OverlayController.showAndUpdate(items) → TranslationOverlayView
-   → safety refresh tiap 3,5 dtk untuk mendeteksi perubahan yang tertutup kotak
+   → safety refresh every 3.5 s to catch changes hidden under the overlay boxes
 ```
 
-## Build & jalankan
+## Build & run
 
-Prasyarat: Android SDK (platform 36, build-tools 36) dan JDK 25 (JBR Android Studio; Gradle 9.1.0 mendukung Java 25). Toolchain memakai **Gradle 9.1.0 + AGP 9.0.1 + Kotlin 2.4.21** (AGP 9 memakai built-in Kotlin dan plugin `com.android.kotlin.multiplatform.library` untuk modul KMP).
+Prerequisites: Android SDK (platform 36, build-tools 36) and JDK 25 (Android Studio JBR; Gradle 9.1.0 supports Java 25). The toolchain uses **Gradle 9.1.0 + AGP 9.0.1 + Kotlin 2.4.21** (AGP 9 uses built-in Kotlin and the `com.android.kotlin.multiplatform.library` plugin for the KMP module).
 
 ```powershell
-# dari root project (PowerShell)
+# from the project root (PowerShell)
 $env:JAVA_HOME = 'C:\Program Files\Android\Android Studio\jbr'
 
-# unit test logika inti (KMP commonTest, jalan di JVM)
+# core-logic unit tests (KMP commonTest, executed on the JVM)
 .\gradlew.bat :shared:jvmTest
 
-# build APK debug
+# build the debug APK
 .\gradlew.bat :androidApp:assembleDebug
-# hasil: androidApp\build\outputs\apk\debug\androidApp-debug.apk
+# output: androidApp\build\outputs\apk\debug\androidApp-debug.apk
 
-# install ke perangkat (USB debugging aktif)
+# install on a device (USB debugging enabled)
 adb install -r androidApp\build\outputs\apk\debug\androidApp-debug.apk
 ```
 
-Atau buka folder project di Android Studio dan jalankan konfigurasi `androidApp`.
+Alternatively, open the project folder in Android Studio and run the `androidApp` configuration.
 
-## Cara pakai
+## Usage
 
-1. Buka aplikasi → beri izin **"Tampilkan di atas aplikasi lain"** (overlay) dan izin **notifikasi** (Android 13+).
-2. Pilih bahasa sumber (default *Deteksi otomatis*) dan bahasa target (default *Indonesia*). Atur jeda pemindaian & ukuran teks overlay bila perlu.
-3. Tekan **Mulai Terjemahkan Layar** → setujui dialog rekam layar Android.
-4. Buka aplikasi/halaman berbahasa asing apa pun. Teks yang terdeteksi akan ditutupi kotak berisi terjemahannya.
-5. Hentikan lewat tombol di aplikasi atau aksi **Hentikan** di notifikasi.
+1. Open the app → grant the **"Display over other apps"** (overlay) permission and the **notification** permission (Android 13+).
+2. Pick the source language (default *Deteksi otomatis* / auto-detect) and target language (default *Indonesia*). Adjust scan interval and overlay text size if needed.
+3. Press **Mulai Terjemahkan Layar** (Start translating screen) → approve the Android screen-capture dialog.
+4. Open any app or page with foreign-language text. Detected text is covered by a box containing its translation. You can use the floating `文A` bubble to change the target language, text size, or scan interval on the fly.
+5. Stop from the button in the app, the **Hentikan** action in the notification, or the **Hentikan** button in the quick panel.
 
-## Batasan & catatan
+## Limitations & notes
 
-- **Izin rekam layar** harus disetujui setiap sesi (wajib di Android 14+/15+); Android 14+ mewajibkan `FOREGROUND_SERVICE_MEDIA_PROJECTION` (sudah ada di manifest).
-- **FLAG_SECURE**: aplikasi m-banking/DRM tetap tampil hitam dan tidak bisa diterjemahkan (proteksi sistem).
-- **Opacity overlay dibatasi sistem**: sejak Android 12, window `SYSTEM_ALERT_WINDOW` yang meneruskan sentuhan (`FLAG_NOT_TOUCHABLE`) dipaksa alpha ≤ 0.8 oleh OS (aturan `maximumObscuringOpacityForTouch`). Jadi teks asli masih tampak samar di balik kotak terjemahan; ini batasan platform, bukan bug aplikasi.
-- **Android 14+**: dialog izin meminta "Share entire screen"; di Android 16/17 tanpa `MediaProjectionConfig.createConfigForDefaultDisplay()` sistem menampilkan pemilih aplikasi (hanya satu app yang terekam).
-- **Saat konten berubah** (scroll/pindah layar) overlay dihitung ulang: window dilepas sesaat (~1 frame) untuk mengambil clean frame, jadi bisa terlihat kedip sangat singkat saat scroll, lalu stabil lagi. Saat layar diam, overlay tidak digambar ulang.
-- **Model bahasa** diunduh sekali saat pasangan bahasa pertama kali dipakai (butuh internet; ukuran puluhan MB). Tanpa internet, status menampilkan gagal terjemah.
-- **Rotasi layar** setelah sesi mulai belum ditangani (VirtualDisplay dibuat sesuai ukuran layar saat mulai).
-- **Kualitas OCR/terjemahan** mengikuti ML Kit on-device: cocok untuk UI/teks pendek, belum tentu sempurna untuk paragraf panjang.
-- **Ukuran APK debug ~117 MB** karena ML Kit bundled + native libs semua ABI; gunakan release + App Bundle/abiFilters untuk memperkecil.
-- **KMP**: fitur capture + overlay lintas aplikasi hanya mungkin di Android; iOS tidak mengizinkan screen capture & overlay aplikasi lain. Core logic di `shared/commonMain` tetap bisa dipakai target lain (mis. desktop/JVM) ke depannya.
+- **Screen-capture consent** must be granted for every session (required on Android 14+); Android 14+ requires `FOREGROUND_SERVICE_MEDIA_PROJECTION` (already declared in the manifest).
+- **FLAG_SECURE**: banking/DRM apps stay black and cannot be translated (platform protection).
+- **Overlay opacity is capped by the system**: since Android 12, `SYSTEM_ALERT_WINDOW` windows that pass touches through (`FLAG_NOT_TOUCHABLE`) are forced to alpha ≤ 0.8 by the OS (`maximumObscuringOpacityForTouch`). The original text therefore remains faintly visible behind the translation boxes; this is a platform limitation, not an app bug. Because of this, apps that hide non-system overlays (e.g. the Android Settings home screen) show neither the translation overlay nor the bubble.
+- **Android 14+**: the permission dialog asks to "Share entire screen"; on Android 16/17, without `MediaProjectionConfig.createConfigForDefaultDisplay()` the system shows an app picker (only one app is captured).
+- **When content changes** (scroll / screen change) the overlay is recomputed: the window is detached briefly (~1 frame) to capture a clean frame, so a very short flicker may be visible while scrolling; once the screen is still, the overlay is not redrawn.
+- **Language models** are downloaded once the first time a language pair is used (internet required; tens of MB). Without internet, the status reports a translation failure.
+- **Screen rotation** after a session has started is not handled yet (the VirtualDisplay is created with the screen size at start time).
+- **OCR/translation quality** follows on-device ML Kit: good for UI/short text, not necessarily perfect for long paragraphs.
+- **Debug APK size ~117 MB** due to bundled ML Kit + native libraries for all ABIs; use a release build with an App Bundle/abiFilters to shrink it.
+- **KMP**: cross-app capture + overlay is only possible on Android; iOS does not allow screen capture or overlaying other apps. Core logic in `shared/commonMain` can still be reused for other targets (e.g. desktop/JVM) in the future.
 
-## Roadmap lanjutan
+## Roadmap
 
-- Verifikasi & tuning di perangkat fisik (akurasi OCR, posisi overlay, performa/baterai).
-- Pertimbangkan penggabungan baris/paragraf sebelum diterjemahkan agar hasil lebih natural (saat ini per baris OCR).
-- Tangani rotasi layar dan perubahan ukuran layar.
-- Mode terjemahan berbasis blok/paragraf agar kalimat lebih natural.
-- Provider cloud opsional (Google/DeepL/LLM) di samping ML Kit on-device.
-- Ikon aplikasi kustom, tema terang/gelap, ekspor pengaturan.
-- Target tambahan KMP (mis. desktop JVM) dan berbagi UI Compose Multiplatform.
+- Verify and tune on physical devices (OCR accuracy, overlay positioning, performance/battery).
+- Consider line/paragraph merging before translation for more natural output (currently per OCR line).
+- Handle screen rotation and display size changes.
+- Block/paragraph-based translation mode for more natural sentences.
+- Optional cloud providers (Google/DeepL/LLM) alongside on-device ML Kit.
+- Custom app icon, light/dark theme, settings export/import.
+- Additional KMP targets (e.g. desktop JVM) and shared Compose Multiplatform UI.
